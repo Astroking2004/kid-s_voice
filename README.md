@@ -112,4 +112,4 @@ kids_voice/
 
 ## License
 
-Open-source local project. Add your preferred license file if needed.
+MIT License
