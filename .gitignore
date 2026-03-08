@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# Virtual environment
+.venv/
+venv/
+env/
+ENV/
+
+# Pretrained models (downloaded by SpeechBrain and pyannote)
+pretrained_models/
+.cache/
+.pyannote/
+
+# Audio data
+data/temp/*.wav
+data/temp/*.mp3
+
+# IDE / Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Hugging Face tokens
+.env
+*.token

@@ -1,0 +1,18 @@
+# KidVoice requirements
+# Phase 1
+gradio
+
+# Phase 2 (Security Layer)
+speechbrain
+pyannote.audio
+torch
+torchaudio
+
+# Phase 3 (Intelligence Layer) - uncomment when implementing
+# faster-whisper
+# ollama
+
+# Audio utilities (Phase 2+)
+librosa
+soundfile
+numpy
