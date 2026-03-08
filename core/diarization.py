@@ -6,9 +6,18 @@ Detects multiple speakers in an audio file to ensure only the child is speaking
 """
 
 import os
+from pathlib import Path
 from typing import Dict, List
 
 from pyannote.audio import Pipeline
+
+# Load environment variables from .env file
+try:
+    from dotenv import load_dotenv
+    env_path = Path(__file__).parent.parent / ".env"
+    load_dotenv(dotenv_path=env_path)
+except ImportError:
+    pass  # dotenv not installed, will use system environment variables
 
 
 # ── Global pipeline instance (loaded once at startup) ──────────────────────────
@@ -22,19 +31,33 @@ def init_model():
 
     NOTE: pyannote.audio models require accepting the terms on Hugging Face Hub.
     You may need to:
-    1. Accept the terms at https://huggingface.co/pyannote/speaker-diarization
+    1. Accept the terms at https://huggingface.co/pyannote/speaker-diarization-3.1
     2. Set your HF token via: export HF_TOKEN=<your_token>
-       or pass use_auth_token parameter below.
+       or pass token parameter below.
     """
     global _diarization_pipeline
     if _diarization_pipeline is None:
         try:
-            # Try loading without auth token first (for models already cached)
+            import os
+            token = os.environ.get("HF_TOKEN", None)
+            
+            # Try loading with token if available
+            # Note: We're using pyannote 3.1 which has issues with torchcodec
+            # The pipeline will fall back to torchaudio/soundfile for audio loading
             _diarization_pipeline = Pipeline.from_pretrained(
                 "pyannote/speaker-diarization-3.1",
-                # Uncomment if you need to authenticate:
-                # use_auth_token="YOUR_HF_TOKEN_HERE"
+                token=token  # Updated from use_auth_token to token
             )
+            
+            # Patch the audio loading to use torchaudio instead of torchcodec
+            # This avoids the AudioDecoder error
+            try:
+                from pyannote.audio.core.io import Audio as AudioIO
+                # Force use of torchaudio backend
+                _diarization_pipeline._audio = AudioIO(mono="downmix", sample_rate=16000)
+            except Exception as audio_patch_error:
+                print(f"[diarization.py] Warning: Could not patch audio loader: {audio_patch_error}")
+            
             print("[diarization.py] pyannote.audio pipeline loaded successfully.")
         except Exception as e:
             print(f"[diarization.py] ERROR loading pyannote pipeline: {e}")
@@ -70,12 +93,35 @@ def count_speakers(audio_path: str) -> int:
 
     try:
         # ── Run diarization ────────────────────────────────────────────────────
-        diarization = _diarization_pipeline(audio_path)
+        # Use a dict input to bypass torchcodec audio loading issues
+        import soundfile as sf
+        import torch
+        
+        # Load audio using soundfile to avoid torchcodec
+        waveform, sample_rate = sf.read(audio_path, dtype='float32')
+        
+        # Convert to torch tensor with shape [channels, samples]
+        if waveform.ndim == 1:
+            waveform = waveform.reshape(1, -1)
+        else:
+            waveform = waveform.T
+        
+        waveform = torch.from_numpy(waveform)
+        
+        # Create audio dict for pyannote
+        audio = {
+            "waveform": waveform,
+            "sample_rate": sample_rate
+        }
+        
+        diarization = _diarization_pipeline(audio)
 
         # ── Extract unique speaker labels ──────────────────────────────────────
-        # diarization is an Annotation object with segments and labels
+        # Get the actual Annotation object
+        annotation = diarization.speaker_diarization
+        
         unique_speakers = set()
-        for turn, _, speaker in diarization.itertracks(yield_label=True):
+        for turn, _, speaker in annotation.itertracks(yield_label=True):
             unique_speakers.add(speaker)
 
         num_speakers = len(unique_speakers)
@@ -114,10 +160,29 @@ def get_detailed_diarization(audio_path: str) -> List[Dict[str, any]]:
         raise ValueError(f"Audio file not found: {audio_path}")
 
     try:
-        diarization = _diarization_pipeline(audio_path)
+        # Use soundfile to load audio and pass as dict to avoid torchcodec
+        import soundfile as sf
+        import torch
+        
+        waveform, sample_rate = sf.read(audio_path, dtype='float32')
+        
+        if waveform.ndim == 1:
+            waveform = waveform.reshape(1, -1)
+        else:
+            waveform = waveform.T
+        
+        waveform = torch.from_numpy(waveform)
+        
+        audio = {
+            "waveform": waveform,
+            "sample_rate": sample_rate
+        }
+        
+        result = _diarization_pipeline(audio)
+        annotation = result.speaker_diarization
 
         segments = []
-        for turn, _, speaker in diarization.itertracks(yield_label=True):
+        for turn, _, speaker in annotation.itertracks(yield_label=True):
             segments.append({
                 'start': turn.start,
                 'end': turn.end,

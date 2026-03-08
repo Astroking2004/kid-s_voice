@@ -9,7 +9,8 @@ import os
 from typing import Tuple
 
 import torch
-import torchaudio
+import soundfile as sf
+import numpy as np
 from speechbrain.inference.speaker import SpeakerRecognition
 
 
@@ -26,13 +27,17 @@ def init_model():
     global _verification_model
     if _verification_model is None:
         try:
+            # pymodule_file="" to skip fetching custom.py (doesn't exist for this model)
             _verification_model = SpeakerRecognition.from_hparams(
                 source="speechbrain/spkrec-ecapa-voxceleb",
                 savedir="pretrained_models/spkrec-ecapa-voxceleb",
+                pymodule_file="",  # Skip custom.py (model doesn't have one)
+                run_opts={"device": "cpu"},  # Force CPU to avoid CUDA issues
             )
             print("[auth.py] SpeechBrain ECAPA-TDNN model loaded successfully.")
         except Exception as e:
             print(f"[auth.py] ERROR loading SpeechBrain model: {e}")
+            raise
             raise
 
 
@@ -69,10 +74,23 @@ def verify(baseline_path: str, answer_path: str) -> Tuple[bool, float]:
         raise ValueError(f"Answer audio file not found: {answer_path}")
 
     try:
-        # ── Load and validate audio files ──────────────────────────────────────
-        # SpeechBrain models expect audio as tensors
-        signal1, sr1 = torchaudio.load(baseline_path)
-        signal2, sr2 = torchaudio.load(answer_path)
+        # ── Load and validate audio files using soundfile (avoids torchcodec issues) ──
+        signal1, sr1 = sf.read(baseline_path, dtype='float32')
+        signal2, sr2 = sf.read(answer_path, dtype='float32')
+        
+        # Convert to torch tensors and ensure correct shape [channels, samples]
+        if signal1.ndim == 1:
+            signal1 = signal1.reshape(1, -1)
+        else:
+            signal1 = signal1.T  # soundfile returns [samples, channels], we need [channels, samples]
+            
+        if signal2.ndim == 1:
+            signal2 = signal2.reshape(1, -1)
+        else:
+            signal2 = signal2.T
+        
+        signal1 = torch.from_numpy(signal1)
+        signal2 = torch.from_numpy(signal2)
 
         if signal1.shape[1] == 0:
             raise ValueError(f"Baseline audio is empty: {baseline_path}")
@@ -80,19 +98,27 @@ def verify(baseline_path: str, answer_path: str) -> Tuple[bool, float]:
             raise ValueError(f"Answer audio is empty: {answer_path}")
 
         # ── Compute similarity score ───────────────────────────────────────────
-        # verify_files returns a score (higher = more similar)
-        score, prediction = _verification_model.verify_files(
-            baseline_path, answer_path
-        )
-
-        # Convert torch tensor to Python float
-        if isinstance(score, torch.Tensor):
-            score = score.item()
-        if isinstance(prediction, torch.Tensor):
-            prediction = prediction.item()
-
-        # prediction is typically 1 (match) or 0 (no match)
-        is_match = bool(prediction)
+        # Instead of verify_files (which uses torchaudio internally),
+        # compute embeddings directly using our pre-loaded audio
+        
+        # Encode both audio files to get embeddings
+        # embeddings shape: [1, embedding_dim]
+        embedding1 = _verification_model.encode_batch(signal1)
+        embedding2 = _verification_model.encode_batch(signal2)
+        
+        # Compute cosine similarity between embeddings
+        # Normalize embeddings and compute dot product
+        embedding1_norm = torch.nn.functional.normalize(embedding1, dim=-1)
+        embedding2_norm = torch.nn.functional.normalize(embedding2, dim=-1)
+        
+        # Cosine similarity is the dot product of normalized vectors
+        similarity = torch.sum(embedding1_norm * embedding2_norm, dim=-1)
+        score = similarity.item()
+        
+        # Threshold for speaker verification (typically around 0.25-0.30)
+        # Higher score = more similar (range: -1 to 1)
+        threshold = 0.25
+        is_match = score > threshold
 
         return is_match, float(score)
 

@@ -34,23 +34,44 @@ pip install -r requirements.txt
 **Note:** This will download ~2-4 GB of models (PyTorch, SpeechBrain, pyannote.audio).
 The installation may take 5-10 minutes depending on your internet connection.
 
-### Step 5: Set up Hugging Face token (for pyannote.audio)
+### Step 5: Set up Hugging Face token (REQUIRED for pyannote.audio)
 
-pyannote.audio requires accepting terms on Hugging Face Hub:
+pyannote.audio requires authentication and accepting terms:
 
-1. Go to https://huggingface.co/pyannote/speaker-diarization-3.1
-2. Accept the terms if prompted
-3. Get your token from: https://huggingface.co/settings/tokens
-4. Set the environment variable:
+1. **Create a Hugging Face account** (if you don't have one):
+   - Go to https://huggingface.co/join
 
-```bash
-export HF_TOKEN=<your_token_here>
-```
+2. **Accept the model terms** (required for each model):
+   - https://huggingface.co/pyannote/speaker-diarization-3.1 - Click "Agree and access repository"
+   - https://huggingface.co/pyannote/segmentation-3.0 - Click "Agree and access repository"
+   - https://huggingface.co/pyannote/speaker-diarization-community-1 - Click "Agree and access repository"
 
-Or edit `core/diarization.py` line 24 to uncomment and add your token:
-```python
-use_auth_token="YOUR_HF_TOKEN_HERE"
-```
+3. **Get your access token**:
+   - Go to https://huggingface.co/settings/tokens
+   - Click "New token" or use an existing one (needs read access)
+   - Copy the token
+
+4. **Add the token to the `.env` file**:
+   ```bash
+   # Edit .env file and add your token:
+   nano .env
+   ```
+   
+   Replace `HF_TOKEN=` with your actual token:
+   ```
+   HF_TOKEN=hf_YourActualTokenHere
+   ```
+   
+   **Alternative:** Set as environment variable:
+   ```bash
+   export HF_TOKEN=hf_YourActualTokenHere
+   ```
+   
+   To make it permanent, add it to your `~/.bashrc`:
+   ```bash
+   echo 'export HF_TOKEN=hf_YourActualTokenHere' >> ~/.bashrc
+   source ~/.bashrc
+   ```
 
 ### Step 6: Test Phase 2 implementation
 

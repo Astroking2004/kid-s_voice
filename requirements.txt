@@ -1,6 +1,7 @@
 # KidVoice requirements
 # Phase 1
 gradio
+python-dotenv
 
 # Phase 2 (Security Layer)
 speechbrain
