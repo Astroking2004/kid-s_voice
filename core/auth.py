@@ -10,13 +10,28 @@ from typing import Tuple
 
 import torch
 import soundfile as sf
-import numpy as np
 from speechbrain.inference.speaker import SpeakerRecognition
 
 
 # ── Global model instance (loaded once at startup) ─────────────────────────────
 # Set to None initially; will be loaded by init_model()
 _verification_model = None
+
+
+def _load_mono_waveform(audio_path: str) -> torch.Tensor:
+    """Load audio file and return mono waveform tensor shaped [1, time]."""
+    signal, _ = sf.read(audio_path, dtype="float32")
+
+    # soundfile returns [time] for mono or [time, channels] for multi-channel.
+    # Downmix to mono so SpeechBrain always receives a single utterance.
+    if signal.ndim == 2:
+        signal = signal.mean(axis=1)
+
+    waveform = torch.from_numpy(signal)
+    if waveform.numel() == 0:
+        raise ValueError(f"Audio is empty: {audio_path}")
+
+    return waveform.unsqueeze(0)
 
 
 def init_model():
@@ -75,45 +90,23 @@ def verify(baseline_path: str, answer_path: str) -> Tuple[bool, float]:
 
     try:
         # ── Load and validate audio files using soundfile (avoids torchcodec issues) ──
-        signal1, sr1 = sf.read(baseline_path, dtype='float32')
-        signal2, sr2 = sf.read(answer_path, dtype='float32')
-        
-        # Convert to torch tensors and ensure correct shape [channels, samples]
-        if signal1.ndim == 1:
-            signal1 = signal1.reshape(1, -1)
-        else:
-            signal1 = signal1.T  # soundfile returns [samples, channels], we need [channels, samples]
-            
-        if signal2.ndim == 1:
-            signal2 = signal2.reshape(1, -1)
-        else:
-            signal2 = signal2.T
-        
-        signal1 = torch.from_numpy(signal1)
-        signal2 = torch.from_numpy(signal2)
-
-        if signal1.shape[1] == 0:
-            raise ValueError(f"Baseline audio is empty: {baseline_path}")
-        if signal2.shape[1] == 0:
-            raise ValueError(f"Answer audio is empty: {answer_path}")
+        # Always return mono [1, time] so model outputs a single embedding per file.
+        signal1 = _load_mono_waveform(baseline_path)
+        signal2 = _load_mono_waveform(answer_path)
 
         # ── Compute similarity score ───────────────────────────────────────────
         # Instead of verify_files (which uses torchaudio internally),
         # compute embeddings directly using our pre-loaded audio
         
-        # Encode both audio files to get embeddings
-        # embeddings shape: [1, embedding_dim]
+        # Encode both audio files to get embeddings.
         embedding1 = _verification_model.encode_batch(signal1)
         embedding2 = _verification_model.encode_batch(signal2)
-        
-        # Compute cosine similarity between embeddings
-        # Normalize embeddings and compute dot product
-        embedding1_norm = torch.nn.functional.normalize(embedding1, dim=-1)
-        embedding2_norm = torch.nn.functional.normalize(embedding2, dim=-1)
-        
-        # Cosine similarity is the dot product of normalized vectors
-        similarity = torch.sum(embedding1_norm * embedding2_norm, dim=-1)
-        score = similarity.item()
+
+        # Flatten to [batch, feature_dim] and compute one scalar similarity.
+        emb1 = embedding1.reshape(embedding1.shape[0], -1)
+        emb2 = embedding2.reshape(embedding2.shape[0], -1)
+        similarity = torch.nn.functional.cosine_similarity(emb1, emb2, dim=1)
+        score = float(similarity.mean().item())
         
         # Threshold for speaker verification (typically around 0.25-0.30)
         # Higher score = more similar (range: -1 to 1)

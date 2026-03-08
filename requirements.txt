@@ -9,9 +9,9 @@ pyannote.audio
 torch
 torchaudio
 
-# Phase 3 (Intelligence Layer) - uncomment when implementing
-# faster-whisper
-# ollama
+# Phase 3 (Intelligence Layer)
+faster-whisper
+ollama
 
 # Audio utilities (Phase 2+)
 librosa
