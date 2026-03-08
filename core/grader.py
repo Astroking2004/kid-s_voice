@@ -11,7 +11,7 @@ import requests
 
 # ── Configuration ──────────────────────────────────────────────────────────────
 _ollama_host = os.environ.get("OLLAMA_HOST", "http://localhost:11434")
-_ollama_model = os.environ.get("OLLAMA_MODEL", "llama2")
+_ollama_model = os.environ.get("OLLAMA_MODEL", "").strip()
 _ollama_timeout = int(os.environ.get("OLLAMA_TIMEOUT_SECONDS", "180"))
 
 
@@ -32,7 +32,7 @@ def _get_available_models() -> List[str]:
 
 
 def _select_model() -> str:
-    """Choose configured model when available, otherwise fall back to first installed model."""
+    """Choose smallest installed model by default, with optional OLLAMA_MODEL override."""
     response = requests.get(f"{_ollama_host}/api/tags", timeout=5)
     if response.status_code != 200:
         raise ValueError("Could not list Ollama models from /api/tags.")
@@ -44,6 +44,13 @@ def _select_model() -> str:
             "No Ollama models installed. Install one with: ollama pull qwen3.5:0.8b"
         )
 
+    # Default behavior: always pick the smallest installed model for speed/reliability.
+    fallback = min(models, key=lambda m: int(m.get("size", 10**30)))
+    fallback_model = fallback.get("name", available_models[0]).strip()
+
+    if not _ollama_model:
+        return fallback_model
+
     if _ollama_model in available_models:
         return _ollama_model
 
@@ -53,12 +60,9 @@ def _select_model() -> str:
         if model_name.split(":", 1)[0] == configured_base:
             return model_name
 
-    # Fall back to the smallest installed model for faster, more reliable responses.
-    fallback = min(models, key=lambda m: int(m.get("size", 10**30)))
-    fallback_model = fallback.get("name", available_models[0]).strip()
     print(
         f"[grader.py] Configured model '{_ollama_model}' not found. "
-        f"Using installed model '{fallback_model}' instead."
+        f"Using smallest installed model '{fallback_model}' instead."
     )
     return fallback_model
 
